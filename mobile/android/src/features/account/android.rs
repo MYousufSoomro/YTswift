@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 type Listener = dyn Fn(i32, i32, String, String) + Send + Sync + 'static;
 static LISTENER: Mutex<Option<Arc<Listener>>> = Mutex::new(None);
-const CLASS: &str = "io.github.shiroksh.ytswift.AccountAuthorization";
+const CLASS: &str = "io.github.myousufsoomro.ytswift.AccountAuthorization";
 
 pub fn listen(callback: impl Fn(i32, i32, String, String) + Send + Sync + 'static) {
     if let Ok(mut listener) = LISTENER.lock() {

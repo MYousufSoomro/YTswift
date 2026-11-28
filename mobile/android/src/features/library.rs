@@ -5,7 +5,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-const STORAGE_KEY: &str = "stream-tube-mobile";
+const STORAGE_KEY: &str = "ytswift-mobile";
 const LIMIT: usize = 150;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

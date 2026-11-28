@@ -61,15 +61,15 @@ $versionName = $Matches[2]
 $gradleArguments = @(
     '--no-daemon', '--project-dir', $googleProject, "--project-cache-dir=$inputs/gradle-cache",
     "-PferryInputs=$inputs", "-PferryGenerated=$generated", "-PslintJava=$slintJava",
-    "-PstreamTubeVersionCode=$versionCode", "-PstreamTubeVersion=$versionName", 'assembleRelease'
+    "-PytswiftVersionCode=$versionCode", "-PytswiftVersion=$versionName", 'assembleRelease'
 )
 & $Gradle @gradleArguments
 if ($LASTEXITCODE -ne 0) { throw 'Google Play services packaging failed.' }
 
 $unsigned = Join-Path $googleProject 'build/outputs/apk/release/YTswift-release-unsigned.apk'
 if (-not (Test-Path -LiteralPath $unsigned)) { throw 'Missing unsigned APK.' }
-$aligned = Join-Path $inputs 'stream-tube-aligned.apk'
-$release = Join-Path $inputs "Stream-Tube-Android-$versionName.apk"
+$aligned = Join-Path $inputs 'ytswift-aligned.apk'
+$release = Join-Path $inputs "YTswift-Android-$versionName.apk"
 & $align -P 16 -f 4 $unsigned $aligned
 if ($LASTEXITCODE -ne 0) { throw 'APK alignment failed.' }
 

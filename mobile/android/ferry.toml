@@ -3,7 +3,7 @@ platforms = ["android"]
 
 [app]
 name = "YTswift"
-identifier = "io.github.shiroksh.ytswift"
+identifier = "io.github.myousufsoomro.ytswift"
 version = "0.1.0"
 display_version = "0.1.0"
 

@@ -1,4 +1,4 @@
-package io.github.shiroksh.ytswift;
+package io.github.myousufsoomro.ytswift;
 
 import android.app.Activity;
 import android.app.Application;
@@ -59,11 +59,11 @@ public final class VideoPlayer {
         "const notice=document.getElementById('skip-note');",
         "let player, segments=[], skipped=new Set(), markersDrawn=false, noteTimer;",
         "window.onYouTubeIframeAPIReady=()=>{player=new YT.Player('yt-player');};",
-        "window.streamTubeSetSegments=(id,list)=>{if(frame.dataset.video!==id)return;",
+        "window.ytswiftSetSegments=(id,list)=>{if(frame.dataset.video!==id)return;",
         "segments=list; markersDrawn=false;};",
-        "window.streamTubeState=()=>{if(!player||typeof player.getCurrentTime!=='function')return null;",
+        "window.ytswiftState=()=>{if(!player||typeof player.getCurrentTime!=='function')return null;",
         "return [player.getCurrentTime(),player.getDuration(),player.getPlayerState()];};",
-        "window.streamTubeControl=(action,value)=>{const state=window.streamTubeState();if(!state)return;",
+        "window.ytswiftControl=(action,value)=>{const state=window.ytswiftState();if(!state)return;",
         "if(action==='play'){if(state[2]===1||state[2]===3)player.pauseVideo();else player.playVideo();return;}",
         "const time=action==='seek'?value:state[0]+value;",
         "if(Number.isFinite(time)&&state[1]>0)player.seekTo(Math.max(0,Math.min(state[1],time)),true);};",
@@ -429,7 +429,7 @@ public final class VideoPlayer {
 
         private void applySegments() {
             if (active == this && segments != null) {
-                web.evaluateJavascript("window.streamTubeSetSegments && window.streamTubeSetSegments("
+                web.evaluateJavascript("window.ytswiftSetSegments && window.ytswiftSetSegments("
                     + JSONObject.quote(track().id) + "," + segments.toString() + ")", null);
             }
         }
@@ -444,7 +444,7 @@ public final class VideoPlayer {
         }
 
         void command(String name, double value) {
-            web.evaluateJavascript("window.streamTubeControl && window.streamTubeControl("
+            web.evaluateJavascript("window.ytswiftControl && window.ytswiftControl("
                 + JSONObject.quote(name) + "," + value + ")", null);
         }
 
@@ -668,7 +668,7 @@ public final class VideoPlayer {
                 return;
             }
             String id = player.track().id;
-            player.web.evaluateJavascript("window.streamTubeState && window.streamTubeState()", value -> {
+            player.web.evaluateJavascript("window.ytswiftState && window.ytswiftState()", value -> {
                 if (active == player && player.track().id.equals(id)) {
                     readState(value);
                 }

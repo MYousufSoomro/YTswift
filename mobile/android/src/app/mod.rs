@@ -404,7 +404,7 @@ fn bind_settings(window: &YTswift, state: &State) {
     window.on_open_source(move || {
         if let Some(ui) = target.upgrade() {
             if rustferry::system::open_url(
-                "https://github.com/ShiroKSH/Stream-Tube-Desktop/tree/android/mobile/android",
+                "https://github.com/MYousufSoomro/YTswift/tree/main/mobile/android",
             )
             .is_err()
             {
@@ -687,7 +687,7 @@ fn spawn_feed(ui: &YTswift, state: &State, feed: Feed, empty: &'static str) -> b
         empty,
     };
     let result = std::thread::Builder::new()
-        .name("stream-tube-feed".into())
+        .name("ytswift-feed".into())
         .spawn(move || {
             fetch_feed(feed, transaction);
         });
@@ -977,7 +977,7 @@ fn load_video_description(ui: &YTswift, number: i32, id: String) {
     let language = current_language(ui);
     let target = ui.as_weak();
     let _ = std::thread::Builder::new()
-        .name("stream-tube-video-details".into())
+        .name("ytswift-video-details".into())
         .spawn(move || {
             if let Some(description) = Client::new(language).description(&id) {
                 let _ = target.upgrade_in_event_loop(move |_| {
@@ -993,7 +993,7 @@ fn load_playback_extras(ui: &YTswift, number: i32, id: String, settings: Extras)
     }
     let target = ui.as_weak();
     let _ = std::thread::Builder::new()
-        .name("stream-tube-playback-extras".into())
+        .name("ytswift-playback-extras".into())
         .spawn(move || {
             let extras = services::playback(&id, settings);
             if let Ok(packet) = serde_json::to_string(&extras) {

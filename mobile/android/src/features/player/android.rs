@@ -7,7 +7,7 @@ use crate::shared::{
 use jni::{EnvUnowned, JValue, jni_sig, jni_str, objects::JString};
 use std::sync::{Arc, Mutex};
 
-const CLASS: &str = "io.github.shiroksh.ytswift.VideoPlayer";
+const CLASS: &str = "io.github.myousufsoomro.ytswift.VideoPlayer";
 type Listener = dyn Fn(i32, i32, String) + Send + Sync + 'static;
 static LISTENER: Mutex<Option<Arc<Listener>>> = Mutex::new(None);
 

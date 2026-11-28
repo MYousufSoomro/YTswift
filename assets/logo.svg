@@ -1,17 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#FF5A5F"/>
-      <stop offset="0.5" stop-color="#F0307E"/>
-      <stop offset="1" stop-color="#7A3CF5"/>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF4D5E"/>
+      <stop offset="0.5" stop-color="#FF0033"/>
+      <stop offset="1" stop-color="#A8002C"/>
     </linearGradient>
-    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1E2230"/>
+      <stop offset="1" stop-color="#0E1017"/>
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="60" height="60" rx="17" fill="url(#bg)"/>
-  <rect x="2" y="2" width="60" height="30" rx="17" fill="url(#gloss)"/>
-  <path d="M12.5 20.5 L23 32 L12.5 43.5" fill="none" stroke="#FFFFFF" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.72"/>
-  <path d="M29.5 18.5 L50 32 L29.5 45.5 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="4.6" stroke-linejoin="round"/>
+  <!-- Outer dark circular medallion with accent ring -->
+  <circle cx="32" cy="32" r="30" fill="url(#ring)"/>
+  <circle cx="32" cy="32" r="26.5" fill="url(#bg)"/>
+  <!-- Bold accent swift-lightning bolt -->
+  <path d="M29 14 L18 33 H28 L25 50 L46 28 H34 Z" fill="url(#ring)" opacity="0.28"/>
+  <!-- Crisp forward kinetic play arrow sliced by a lightning bolt -->
+  <path d="M21 17 L49 32 L21 47 L26 32 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M26 32 L15 24 L21 32 L15 40 Z" fill="url(#ring)"/>
 </svg>

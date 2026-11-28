@@ -1279,10 +1279,8 @@ impl SettingsPage {
             }), cx))
             .child(row_text(
                 t("Credits"),
-                "Built on Stream Tube by Avaneesh Inamdar (MIT License)",
-                pill("credits-orig", Some("external-link"), "Original repo", cx).on_click(|_, _, _| {
-                    let _ = open::that("https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop");
-                }),
+                "Based on Stream Tube by Avaneesh Inamdar (MIT License)",
+                div(),
                 cx,
             ))
 

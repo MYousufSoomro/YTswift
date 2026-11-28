@@ -10,4 +10,4 @@ When enabled in Settings, SponsorBlock and DeArrow receive a short hash of the v
 
 The Android app uses the [YouTube API Services](https://developers.google.com/youtube/terms/api-services-terms-of-service). See [Google's privacy policy](https://policies.google.com/privacy) for how Google processes requests.
 
-Project contact [GitHub issues in the Android fork](https://github.com/ShiroKSH/Stream-Tube-Desktop/issues).
+Project contact [GitHub issues in the Android fork](https://github.com/MYousufSoomro/YTswift/issues).

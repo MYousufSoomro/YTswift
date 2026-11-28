@@ -24,11 +24,11 @@ cargo test --locked --lib
 ./tools/build-account-apk.ps1
 ```
 
-Run the commands from `mobile/android`. The script builds the Rust libraries and Android bridge with RustFerry, packages Google Play services with the Android Gradle plugin, and signs `target/google-play/Stream-Tube-Android-0.1.0.apk` with the local RustFerry signing identity.
+Run the commands from `mobile/android`. The script builds the Rust libraries and Android bridge with RustFerry, packages Google Play services with the Android Gradle plugin, and signs `target/google-play/YTswift-Android-0.1.0.apk` with the local RustFerry signing identity.
 
 ## Google authorization
 
-Enable YouTube Data API v3 in Google Cloud. Create an Android OAuth client for `io.github.shiroksh.ytswift` and enter the SHA-1 fingerprint printed by the build. During testing, add the Google account to the project's OAuth test audience.
+Enable YouTube Data API v3 in Google Cloud. Create an Android OAuth client for `io.github.myousufsoomro.ytswift` and enter the SHA-1 fingerprint printed by the build. During testing, add the Google account to the project's OAuth test audience.
 
 Sign-in uses the Google Play services authorization dialog. YTswift requests `youtube.readonly` and fetches the account's channel name and subscriptions. See the [privacy notice](PRIVACY.md) for details.
 

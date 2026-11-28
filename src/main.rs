@@ -104,7 +104,7 @@ fn main() {
         std::env::set_var("NO_PROXY", "127.0.0.1,localhost,::1");
     }
     perf::init();
-    // one running app: a second launch (e.g. a clicked streamtube: link) hands over and
+    // one running app: a second launch (e.g. a clicked ytswift: link) hands over and
     // exits before it opens the database the running one is using
     let arg = std::env::args().nth(1).unwrap_or_default();
     if !display::relaunched() && links::forward_to_running(&arg) {
