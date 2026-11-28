@@ -13,10 +13,33 @@ use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-struct Cue {
-    start: u64,
-    duration: Option<u64>,
-    text: String,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Cue {
+    pub start: u64,
+    pub duration: Option<u64>,
+    pub text: String,
+}
+
+/// Returns the index of the cue active at `position_secs`, if playback has reached the first cue.
+pub(crate) fn active_cue_index(cues: &[Cue], position_secs: f64) -> Option<usize> {
+    if cues.is_empty() || !position_secs.is_finite() || position_secs < 0.0 {
+        return None;
+    }
+    let pos_ms = (position_secs * 1000.0).round() as u64;
+    let idx = cues.partition_point(|cue| cue.start <= pos_ms.saturating_add(50));
+    idx.checked_sub(1)
+}
+
+/// Filters cues case-insensitively while preserving each cue's original index.
+pub(crate) fn filter_cues<'a>(cues: &'a [Cue], query: &str) -> Vec<(usize, &'a Cue)> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return cues.iter().enumerate().collect();
+    }
+    cues.iter()
+        .enumerate()
+        .filter(|(_, cue)| cue.text.to_lowercase().contains(&q))
+        .collect()
 }
 
 fn cues(payload: &Value) -> Result<Vec<Cue>> {
@@ -149,7 +172,7 @@ impl Choice {
     }
 }
 
-fn choices(info: StreamInfo) -> Vec<Choice> {
+pub(crate) fn choices_from_info(info: StreamInfo) -> Vec<Choice> {
     let original = info
         .original_language
         .as_deref()
@@ -201,11 +224,11 @@ fn choices(info: StreamInfo) -> Vec<Choice> {
 }
 
 pub fn available(video_id: &str) -> Result<Vec<Choice>> {
-    let primary = streams::get_streams(video_id).map(choices);
+    let primary = streams::get_streams(video_id).map(choices_from_info);
     if primary.as_ref().is_ok_and(|tracks| !tracks.is_empty()) || streams::ytdlp_path().is_none() {
         return primary;
     }
-    streams::ytdlp_streams(video_id).map(choices)
+    streams::ytdlp_streams(video_id).map(choices_from_info)
 }
 
 // YouTube's timedtext name distinguishes same-language variants across backends.
@@ -235,6 +258,42 @@ fn read_track(track: &CaptionTrack) -> Result<Vec<Cue>> {
     cues(&payload)
 }
 
+/// Loads transcript cues for `track`, refreshing expired signed URLs via yt-dlp when needed.
+pub(crate) fn load_cues(video_id: &str, track: &CaptionTrack) -> Result<Vec<Cue>> {
+    load_cues_with_cancel(video_id, track, None)
+}
+
+fn load_cues_with_cancel(
+    video_id: &str,
+    track: &CaptionTrack,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Cue>> {
+    let check_cancel = || -> Result<()> {
+        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            bail!("cancelled");
+        }
+        Ok(())
+    };
+    match read_track(track) {
+        Err(_) if streams::ytdlp_path().is_some() => {
+            check_cancel()?;
+            let refreshed = streams::ytdlp_streams(video_id)?;
+            let mut matches = refreshed
+                .captions
+                .iter()
+                .filter(|other| equivalent(track, other) && other.json3_url.is_some());
+            let first = matches
+                .next()
+                .ok_or_else(|| anyhow!("{}", t("Could not load captions")))?;
+            if matches.next().is_some() {
+                bail!("{}", t("Could not load captions"));
+            }
+            read_track(first)
+        }
+        result => result,
+    }
+}
+
 pub(super) fn export(
     job: &Job,
     dir: &Path,
@@ -258,24 +317,7 @@ pub(super) fn export(
             .ok_or_else(|| anyhow!(t("No transcript available").to_owned()))?;
         &default.track
     };
-    let cues = match read_track(track) {
-        Err(_) if streams::ytdlp_path().is_some() => {
-            check_cancel()?;
-            let refreshed = streams::ytdlp_streams(&job.video.id)?;
-            let mut matches = refreshed
-                .captions
-                .iter()
-                .filter(|other| equivalent(track, other) && other.json3_url.is_some());
-            let first = matches
-                .next()
-                .ok_or_else(|| anyhow!(t("Could not load captions").to_owned()))?;
-            if matches.next().is_some() {
-                bail!("{}", t("Could not load captions"));
-            }
-            read_track(first)?
-        }
-        result => result?,
-    };
+    let cues = load_cues_with_cancel(&job.video.id, track, Some(cancel))?;
     check_cancel()?;
     let content = if job.format == "srt" {
         srt(&cues, track.auto)
@@ -349,7 +391,7 @@ mod tests {
             original_language: Some("en".into()),
             ..Default::default()
         };
-        let list = choices(info);
+        let list = choices_from_info(info);
         assert_eq!(list.len(), 3);
         assert!(list[0].original && !list[0].track.auto);
         assert!(list[1].original && list[1].track.auto);
@@ -357,9 +399,9 @@ mod tests {
         assert!(!list[2].original);
         assert!(list[2].matches("  РУС ") && list[2].matches("ru"));
         assert!(!list[2].matches("English"));
-        assert!(choices(StreamInfo::default()).is_empty());
+        assert!(choices_from_info(StreamInfo::default()).is_empty());
         assert_eq!(
-            choices(StreamInfo {
+            choices_from_info(StreamInfo {
                 captions: vec![russian],
                 ..Default::default()
             })
@@ -377,12 +419,12 @@ mod tests {
             ..Default::default()
         };
         info.captions.push(english);
-        let single = choices(info.clone());
+        let single = choices_from_info(info.clone());
         assert_eq!(single.len(), 1);
         assert!(single[0].track.auto && single[0].original);
 
         info.captions.push(french);
-        let multiple = choices(info);
+        let multiple = choices_from_info(info);
         assert_eq!(multiple.len(), 2);
         assert!(multiple.iter().all(|c| c.track.auto));
         assert_eq!(display_name(&multiple[0].track), "English");
@@ -425,5 +467,27 @@ mod tests {
         );
         assert!(srt(&c, false).contains("00:00:08,000"));
         assert!(cues(&json!({"events":[]})).is_err());
+    }
+
+    #[test]
+    fn tracks_active_cue_and_filters_search_preserving_indices() {
+        let list = vec![
+            Cue { start: 1_000, duration: Some(2_000), text: "Intro to Rust".into() },
+            Cue { start: 4_500, duration: Some(3_000), text: "Ownership and borrowing".into() },
+            Cue { start: 9_000, duration: Some(2_500), text: "Rust traits overview".into() },
+        ];
+        assert_eq!(active_cue_index(&[], 1.0), None);
+        assert_eq!(active_cue_index(&list, -1.0), None);
+        assert_eq!(active_cue_index(&list, 0.5), None);
+        assert_eq!(active_cue_index(&list, 1.0), Some(0));
+        assert_eq!(active_cue_index(&list, 4.49), Some(1));
+        assert_eq!(active_cue_index(&list, 8.9), Some(1));
+        assert_eq!(active_cue_index(&list, 12.0), Some(2));
+
+        let filtered = filter_cues(&list, "  RUST ");
+        assert_eq!(filtered.len(), 2);
+        assert_eq!(filtered[0].0, 0);
+        assert_eq!(filtered[1].0, 2);
+        assert_eq!(filter_cues(&list, "").len(), 3);
     }
 }

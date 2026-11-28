@@ -1,4 +1,5 @@
 use crate::api::innertube;
+use crate::downloads::transcript;
 use crate::i18n::{t as translate, tf};
 use crate::api::json::compact_number;
 use crate::api::services::{self, Votes};
@@ -38,6 +39,20 @@ struct CommentDraft {
     sending: bool,
 }
 
+struct TranscriptPanel {
+    tracks: Option<Load<Vec<transcript::Choice>>>,
+    selected: usize,
+    cues: Option<Load<Vec<transcript::Cue>>>,
+    search: Entity<InputState>,
+    scroll: ScrollHandle,
+    ticker: Option<Task<()>>,
+    shown_cue: Option<usize>,
+    scrolled_to: Option<usize>,
+    scroll_pending: bool,
+    auto_scroll: bool,
+    _search_sub: Subscription,
+}
+
 pub struct WatchPage {
     id: String,
     player: Entity<Player>,
@@ -73,6 +88,7 @@ pub struct WatchPage {
     /// repaints the chapters panel when playback moves into another chapter
     chapters_ticker: Option<Task<()>>,
     chapters_shown: Option<usize>,
+    transcript: TranscriptPanel,
     _sub: Subscription,
     _music: Subscription,
 }
@@ -80,14 +96,31 @@ pub struct WatchPage {
 /// The chapters panel beside the player is open (toggled from the player's
 /// chapter title or the description; closed again for each new video).
 static CHAPTERS_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The searchable transcript panel beside the player is open (mutually exclusive with Chapters).
+static TRANSCRIPT_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn toggle_chapters(cx: &mut App) {
-    CHAPTERS_OPEN.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
+    let open = !CHAPTERS_OPEN.load(std::sync::atomic::Ordering::SeqCst);
+    CHAPTERS_OPEN.store(open, std::sync::atomic::Ordering::SeqCst);
+    if open {
+        TRANSCRIPT_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
     cx.refresh_windows();
 }
 
 fn chapters_open() -> bool {
     CHAPTERS_OPEN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn transcript_open() -> bool {
+    TRANSCRIPT_OPEN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn set_transcript_open(open: bool) {
+    TRANSCRIPT_OPEN.store(open, std::sync::atomic::Ordering::SeqCst);
+    if open {
+        CHAPTERS_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// Seeks to a chapter or timestamp and brings the player back into view.
@@ -145,6 +178,13 @@ impl WatchPage {
                 (scroll, None)
             }
         };
+        let tr_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search in transcript"));
+        let tr_search_sub = cx.subscribe(&tr_search, |this: &mut Self, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                this.transcript.scrolled_to = None;
+                cx.notify();
+            }
+        });
         let mut s = Self {
             id,
             player: pl,
@@ -172,10 +212,24 @@ impl WatchPage {
             chat: None,
             chapters_ticker: None,
             chapters_shown: None,
+            transcript: TranscriptPanel {
+                tracks: None,
+                selected: 0,
+                cues: None,
+                search: tr_search,
+                scroll: ScrollHandle::new(),
+                ticker: None,
+                shown_cue: None,
+                scrolled_to: None,
+                scroll_pending: false,
+                auto_scroll: true,
+                _search_sub: tr_search_sub,
+            },
             _sub: sub,
             _music: cx.observe_global::<crate::ui::music::MusicMode>(|_, cx| cx.notify()),
         };
         CHAPTERS_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
+        TRANSCRIPT_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
         crate::ui::music::note_playlist(s.playlist_id.as_deref(), cx);
         if s.playlist_id.as_deref().is_some_and(|l| l.starts_with("RD")) {
             // a mix (from the Music page or a link): listening rather than watching
@@ -861,11 +915,23 @@ impl WatchPage {
                             .child(pill("w-save", Some("bookmark"), "Save", cx).on_click(move |_, window, cx| {
                                 crate::ui::app::open_save_dialog(v_save.clone(), window, cx)
                             }))
-                            .child(
+                            .child({
+                                let page_tr = cx.entity().downgrade();
                                 pill("w-more", Some("ellipsis"), "", cx).w_9().px_0().justify_center().on_click(move |ev, window, cx| {
-                                    open_menu(ev.position(), video_menu_items(&v_more), window, cx);
-                                }),
-                            ),
+                                    let page = page_tr.clone();
+                                    let mut items = vec![crate::ui::app::MenuItem::new(
+                                        "captions",
+                                        if transcript_open() { "Hide transcript" } else { "Show transcript" },
+                                        move |window, cx| {
+                                            if let Some(p) = page.upgrade() {
+                                                p.update(cx, |this, cx| this.toggle_transcript(Some(window), cx));
+                                            }
+                                        },
+                                    )];
+                                    items.extend(video_menu_items(&v_more));
+                                    open_menu(ev.position(), items, window, cx);
+                                })
+                            }),
                     ),
             )
             .when(!s.hide_description, |d| d.child(self.render_description(w, cx)))
@@ -933,6 +999,7 @@ impl WatchPage {
                                         .on_click(|_, window, cx| {
                                             cx.stop_propagation();
                                             CHAPTERS_OPEN.store(true, std::sync::atomic::Ordering::SeqCst);
+                                            TRANSCRIPT_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
                                             scroll_page_key("home", false, window);
                                             cx.refresh_windows();
                                         }),
@@ -959,6 +1026,46 @@ impl WatchPage {
                                     jump_to(t, window, cx)
                                 })
                         }))),
+                )
+            })
+            .when(expanded, |d| {
+                let page = cx.entity().downgrade();
+                let open = transcript_open();
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .pt_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(translate("Transcript")))
+                                .child(div().text_xs().text_color(p.text2).child("Follow along and search inside the video transcript")),
+                        )
+                        .child(
+                            div()
+                                .id("desc-transcript-btn")
+                                .px_3()
+                                .py_1()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(p.border)
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.link)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.hover))
+                                .child(if open { "Hide transcript" } else { "Show transcript" })
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(p) = page.upgrade() {
+                                        p.update(cx, |this, cx| this.toggle_transcript(Some(window), cx));
+                                    }
+                                }),
+                        ),
                 )
             })
             .child(
@@ -1491,6 +1598,413 @@ impl WatchPage {
         )
     }
 
+    fn toggle_transcript(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let next = !transcript_open();
+        set_transcript_open(next);
+        if next {
+            if let Some(w) = window {
+                scroll_page_key("home", false, w);
+            }
+            if self.transcript.tracks.is_none() {
+                self.load_transcript_tracks(cx);
+            }
+        } else {
+            self.transcript.ticker = None;
+        }
+        cx.notify();
+    }
+
+    fn default_transcript_index(tracks: &[transcript::Choice]) -> usize {
+        let lang = store::settings_snapshot().captions_lang.trim().to_lowercase();
+        if !lang.is_empty() {
+            if let Some(idx) = tracks.iter().position(|c| {
+                !c.track.auto && c.track.lang.trim_end_matches("-orig").eq_ignore_ascii_case(&lang)
+            }) {
+                return idx;
+            }
+            if let Some(idx) = tracks.iter().position(|c| {
+                c.track.lang.trim_end_matches("-orig").eq_ignore_ascii_case(&lang)
+            }) {
+                return idx;
+            }
+        }
+        0
+    }
+
+    fn load_transcript_tracks(&mut self, cx: &mut Context<Self>) {
+        if let Some(streams) = player(cx).read(cx).streams.clone() {
+            let tracks = transcript::choices_from_info((*streams).clone());
+            self.on_transcript_tracks_loaded(Ok(tracks), cx);
+            return;
+        }
+        self.transcript.tracks = Some(Load::Loading);
+        let id = self.id.clone();
+        cx.spawn(async move |this, cx| {
+            let res = blocking(move || transcript::available(&id)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.on_transcript_tracks_loaded(res, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn on_transcript_tracks_loaded(&mut self, res: anyhow::Result<Vec<transcript::Choice>>, cx: &mut Context<Self>) {
+        match res {
+            Ok(tracks) => {
+                if tracks.is_empty() {
+                    self.transcript.tracks = Some(Load::Ready(tracks));
+                    self.transcript.cues = Some(Load::Error(translate("No transcript available").into()));
+                    cx.notify();
+                    return;
+                }
+                self.transcript.selected = Self::default_transcript_index(&tracks);
+                self.transcript.tracks = Some(Load::Ready(tracks));
+                self.load_transcript_cues(cx);
+            }
+            Err(e) => {
+                self.transcript.tracks = Some(Load::Error(e.to_string()));
+                cx.notify();
+            }
+        }
+    }
+
+    fn select_transcript_track(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let Some(Load::Ready(tracks)) = &self.transcript.tracks else { return };
+        if idx >= tracks.len() || idx == self.transcript.selected {
+            return;
+        }
+        self.transcript.selected = idx;
+        self.transcript.scrolled_to = None;
+        self.transcript.shown_cue = None;
+        self.load_transcript_cues(cx);
+    }
+
+    fn load_transcript_cues(&mut self, cx: &mut Context<Self>) {
+        let Some(Load::Ready(tracks)) = &self.transcript.tracks else { return };
+        let Some(choice) = tracks.get(self.transcript.selected) else { return };
+        let track = choice.track.clone();
+        let selected = self.transcript.selected;
+        let id = self.id.clone();
+        self.transcript.cues = Some(Load::Loading);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = blocking(move || transcript::load_cues(&id, &track)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.transcript.selected != selected {
+                    return;
+                }
+                this.transcript.cues = Some(match res {
+                    Ok(cues) => Load::Ready(cues),
+                    Err(e) => Load::Error(e.to_string()),
+                });
+                this.transcript.scrolled_to = None;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Searchable live-synced transcript side panel beside the player.
+    fn render_transcript_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !transcript_open() {
+            self.transcript.ticker = None;
+            return None;
+        }
+        if self.transcript.tracks.is_none() {
+            self.load_transcript_tracks(cx);
+        }
+        let now = player(cx).read(cx).time;
+        let active_cue = match &self.transcript.cues {
+            Some(Load::Ready(cues)) => transcript::active_cue_index(cues, now),
+            _ => None,
+        };
+        self.transcript.shown_cue = active_cue;
+        if self.transcript.ticker.is_none() && matches!(self.transcript.cues, Some(Load::Ready(_))) {
+            self.transcript.ticker = Some(cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                let alive = this.update(cx, |this, cx| {
+                    if !transcript_open() {
+                        this.transcript.ticker = None;
+                        return;
+                    }
+                    let t = player(cx).read(cx).time;
+                    let cur = match &this.transcript.cues {
+                        Some(Load::Ready(cues)) => transcript::active_cue_index(cues, t),
+                        _ => None,
+                    };
+                    if cur != this.transcript.shown_cue {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }));
+        }
+
+        let p = pal(cx);
+        let query = self.transcript.search.read(cx).value().to_string();
+        let searching = !query.trim().is_empty();
+        let page = cx.entity().downgrade();
+        let tracks = match &self.transcript.tracks {
+            Some(Load::Ready(t)) => Some(t.clone()),
+            _ => None,
+        };
+        let track_label = tracks
+            .as_ref()
+            .and_then(|t| t.get(self.transcript.selected))
+            .map(|c| transcript::display_name(&c.track).to_string());
+
+        let subtitle = match (&self.transcript.cues, active_cue) {
+            (Some(Load::Ready(cues)), _) if searching => {
+                let n = transcript::filter_cues(cues, &query).len();
+                format!("{n} / {}", cues.len())
+            }
+            (Some(Load::Ready(cues)), cur) => format!("{} / {}", cur.map(|i| i + 1).unwrap_or(0), cues.len()),
+            (Some(Load::Loading), _) | (None, _) => translate("Loading…").into(),
+            (Some(Load::Error(_)), _) => String::new(),
+        };
+
+        let body: AnyElement = match (&self.transcript.tracks, &self.transcript.cues) {
+            (Some(Load::Error(e)), _) | (_, Some(Load::Error(e))) => {
+                let err = e.clone();
+                let page_retry = page.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .p_4()
+                    .child(div().text_sm().text_color(p.text2).child(err))
+                    .child(
+                        pill("tr-retry", Some("refresh-cw"), "Retry", cx).on_click(move |_, _, cx| {
+                            if let Some(p) = page_retry.upgrade() {
+                                p.update(cx, |this, cx| {
+                                    this.transcript.tracks = None;
+                                    this.transcript.cues = None;
+                                    this.load_transcript_tracks(cx);
+                                });
+                            }
+                        }),
+                    )
+                    .into_any_element()
+            }
+            (Some(Load::Ready(cues_tracks)), Some(Load::Ready(cues))) if !cues_tracks.is_empty() => {
+                let filtered = transcript::filter_cues(cues, &query);
+                if self.transcript.auto_scroll && !searching {
+                    let laid_out = self.transcript.scroll.bounds().size.height > px(0.);
+                    match queue_scroll_action(
+                        active_cue.map(|i| i.saturating_sub(2)),
+                        self.transcript.scrolled_to,
+                        laid_out,
+                        self.transcript.scroll_pending,
+                    ) {
+                        QueueScrollAction::ScrollTo(target) => {
+                            self.transcript.scrolled_to = active_cue.map(|i| i.saturating_sub(2));
+                            self.transcript.scroll.scroll_to_top_of_item(target);
+                        }
+                        QueueScrollAction::DeferUntilLaidOut => {
+                            self.transcript.scroll_pending = true;
+                            cx.on_next_frame(window, |this, _, cx| {
+                                this.transcript.scroll_pending = false;
+                                cx.notify();
+                            });
+                        }
+                        QueueScrollAction::None => {}
+                    }
+                }
+                if filtered.is_empty() {
+                    div()
+                        .p_4()
+                        .text_sm()
+                        .text_color(p.text2)
+                        .child("No matching lines in transcript")
+                        .into_any_element()
+                } else {
+                    let mut list = div()
+                        .id("transcript-list")
+                        .flex()
+                        .flex_col()
+                        .max_h(px(440.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.transcript.scroll)
+                        .py_1();
+                    for (orig_idx, cue) in filtered {
+                        let t_secs = cue.start as f64 / 1000.0;
+                        let active = active_cue == Some(orig_idx);
+                        list = list.child(
+                            div()
+                                .id(SharedString::from(format!("tr-cue-{orig_idx}")))
+                                .flex()
+                                .items_start()
+                                .gap_3()
+                                .px_3()
+                                .py_1p5()
+                                .border_l_2()
+                                .border_color(if active { p.accent } else { gpui_kit::transparent_black() })
+                                .cursor_pointer()
+                                .when(active, |d| d.bg(p.hover))
+                                .hover(move |s| s.bg(p.hover))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(52.))
+                                        .pt_0p5()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(if active { p.accent } else { p.link })
+                                        .child(crate::api::json::format_duration(cue.start / 1000)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_sm()
+                                        .text_color(p.text)
+                                        .when(active, |d| d.font_weight(FontWeight::MEDIUM))
+                                        .child(cue.text.clone()),
+                                )
+                                .on_click(move |_, window, cx| jump_to(t_secs, window, cx)),
+                        );
+                    }
+                    nested_scroll("transcript-wrap", list).into_any_element()
+                }
+            }
+            _ => div().flex().justify_center().p_6().child(spinner(cx)).into_any_element(),
+        };
+
+        let sync_on = self.transcript.auto_scroll;
+        let page_sync = page.clone();
+        let page_close = page.clone();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .rounded_xl()
+                .border_1()
+                .border_color(p.border)
+                .overflow_hidden()
+                .mb_4()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .p_3()
+                        .rounded_t_xl()
+                        .bg(p.surface)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .min_w_0()
+                                        .child(div().text_base().font_weight(FontWeight::BOLD).text_color(p.text).child(translate("Transcript")))
+                                        .when(!subtitle.is_empty(), |d| d.child(div().text_xs().text_color(p.text2).child(subtitle))),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .when_some(track_label, |d, lbl| {
+                                            let multi = tracks.as_ref().is_some_and(|t| t.len() > 1);
+                                            let tracks_menu = tracks.clone();
+                                            let page_lang = page.clone();
+                                            let selected_idx = self.transcript.selected;
+                                            d.child(
+                                                div()
+                                                    .id("tr-lang")
+                                                    .px_2p5()
+                                                    .py_1()
+                                                    .rounded_full()
+                                                    .bg(p.chip)
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(p.text)
+                                                    .when(multi, |b| b.cursor_pointer().hover(move |s| s.bg(p.hover)))
+                                                    .child(lbl)
+                                                    .when(multi, |b| {
+                                                        b.on_click(move |ev, window, cx| {
+                                                            let Some(list) = tracks_menu.as_ref() else { return };
+                                                            let items = list
+                                                                .iter()
+                                                                .enumerate()
+                                                                .map(|(i, c)| {
+                                                                    let pg = page_lang.clone();
+                                                                    crate::ui::app::MenuItem::new(
+                                                                        if i == selected_idx { "check" } else { "captions" },
+                                                                        c.label(),
+                                                                        move |_, cx| {
+                                                                            if let Some(p) = pg.upgrade() {
+                                                                                p.update(cx, |this, cx| this.select_transcript_track(i, cx));
+                                                                            }
+                                                                        },
+                                                                    )
+                                                                })
+                                                                .collect();
+                                                            open_menu(ev.position(), items, window, cx);
+                                                        })
+                                                    }),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .id("tr-sync")
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_full()
+                                                .bg(if sync_on { p.accent } else { p.chip })
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(if sync_on { white() } else { p.text2 })
+                                                .cursor_pointer()
+                                                .child("Sync")
+                                                .on_click(move |_, _, cx| {
+                                                    if let Some(p) = page_sync.upgrade() {
+                                                        p.update(cx, |this, cx| {
+                                                            this.transcript.auto_scroll = !this.transcript.auto_scroll;
+                                                            this.transcript.scrolled_to = None;
+                                                            cx.notify();
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .child(icon_button("tr-close", "x", cx).on_click(move |_, _, cx| {
+                                            if let Some(p) = page_close.upgrade() {
+                                                p.update(cx, |this, cx| this.toggle_transcript(None, cx));
+                                            } else {
+                                                set_transcript_open(false);
+                                                cx.refresh_windows();
+                                            }
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_3()
+                                .h_8()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(p.border)
+                                .bg(p.bg)
+                                .child(icon("search").size_3p5().text_color(p.text2))
+                                .child(div().flex_1().min_w_0().child(Input::new(&self.transcript.search).appearance(false).cleanable(true))),
+                        ),
+                )
+                .child(body)
+                .into_any_element(),
+        )
+    }
+
     fn render_queue_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = pal(cx);
         let pl = player(cx);
@@ -1931,6 +2445,7 @@ impl Render for WatchPage {
             _ => spinner(cx).into_any_element(),
         };
         let chapters_panel = self.render_chapters_panel(cx);
+        let transcript_panel = self.render_transcript_panel(window, cx);
         let queue_panel = self.render_queue_panel(window, cx);
         let chat_panel = self.render_chat(window, cx);
         let related = info.as_ref().map(|w| self.render_related(w, cx));
@@ -1940,6 +2455,7 @@ impl Render for WatchPage {
             .w(if two_col { side_w } else { avail })
             .flex_none()
             .children(chapters_panel)
+            .children(transcript_panel)
             .children(chat_panel)
             .children(queue_panel)
             .children(related);
