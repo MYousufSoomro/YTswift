@@ -3,9 +3,9 @@
 //! player), and the watch page becomes "Now playing": the song's cover art or
 //! its video, with the queue beside it. It is offered when a mix starts and can
 //! be left from the bar.
-use crate::player::controller::{Player, PlayerHandle, player};
+use crate::player::controller::{Player, PlayerHandle, SLEEP_TIMER_MINUTES, SleepTimer, player, sleep_remaining_secs_at};
 use crate::ui::app::{Route, navigate};
-use crate::i18n::t as translate;
+use crate::i18n::{t as translate, tf};
 use crate::ui::{icon, pal, toast_with_actions};
 use gpui_kit::*;
 use std::cell::Cell;
@@ -98,6 +98,23 @@ pub fn cover(id: &str, radius: Pixels) -> Img {
         .with_fallback(move || img(medium.clone()).size_full().rounded(radius).object_fit(ObjectFit::Cover).into_any_element())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SleepBadge {
+    Off,
+    Countdown(u64),
+    EndOfVideo,
+}
+
+impl SleepBadge {
+    fn of(p: &Player) -> Self {
+        match p.sleep_timer {
+            SleepTimer::Off => Self::Off,
+            SleepTimer::EndOfVideo => Self::EndOfVideo,
+            SleepTimer::Until { .. } => Self::Countdown(sleep_remaining_secs_at(p.sleep_timer, std::time::Instant::now()).unwrap_or(0)),
+        }
+    }
+}
+
 /// What the bar shows; it only re-renders when this changes, not on every video frame.
 #[derive(Clone, PartialEq)]
 struct Shown {
@@ -109,6 +126,7 @@ struct Shown {
     looping: bool,
     muted: bool,
     can_next: bool,
+    sleep: SleepBadge,
 }
 
 impl Shown {
@@ -122,8 +140,28 @@ impl Shown {
             looping: p.loop_video,
             muted: p.muted,
             can_next: p.queue_pos.is_some_and(|i| i + 1 < p.queue.len()) || p.autoplay_next.is_some(),
+            sleep: SleepBadge::of(p),
         }
     }
+}
+
+fn sleep_menu_items(cx: &App) -> Vec<crate::ui::app::MenuItem> {
+    use crate::ui::app::MenuItem;
+    let cur = player(cx).read(cx).sleep_timer;
+    let icon_for = |active: bool, fallback: &'static str| if active { "check" } else { fallback };
+    let mut items = vec![MenuItem::new(icon_for(cur == SleepTimer::Off, "moon"), translate("Off"), |_, cx| {
+        player(cx).update(cx, |p, cx| p.set_sleep_timer(SleepTimer::Off, cx));
+    })];
+    for &mins in SLEEP_TIMER_MINUTES {
+        let active = matches!(cur, SleepTimer::Until { minutes, .. } if minutes == mins);
+        items.push(MenuItem::new(icon_for(active, "clock"), tf!("{0} min", mins), move |_, cx| {
+            player(cx).update(cx, |p, cx| p.set_sleep_minutes(mins, cx));
+        }));
+    }
+    items.push(MenuItem::new(icon_for(cur == SleepTimer::EndOfVideo, "moon"), translate("End of video"), |_, cx| {
+        player(cx).update(cx, |p, cx| p.set_sleep_timer(SleepTimer::EndOfVideo, cx));
+    }));
+    items
 }
 
 /// The player bar along the bottom of the window in music mode.
@@ -309,6 +347,53 @@ impl Render for MusicBar {
                     cx.notify();
                 })
             }))
+            .child({
+                let sleep = shown.sleep;
+                let tip = match sleep {
+                    SleepBadge::Off => translate("Sleep timer").to_string(),
+                    SleepBadge::EndOfVideo => format!("{}: {}", translate("Sleep timer"), translate("End of video")),
+                    SleepBadge::Countdown(secs) => format!("{}: {}", translate("Sleep timer"), clock(secs as f64)),
+                };
+                let mut btn = div()
+                    .id("music-sleep")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .h(px(34.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .tooltip(move |window, cx| component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                    .on_click(|ev, window, cx| {
+                        crate::ui::app::open_menu(ev.position(), sleep_menu_items(cx), window, cx);
+                    });
+                match sleep {
+                    SleepBadge::Off => {
+                        btn = btn
+                            .w(px(34.))
+                            .hover(move |s| s.bg(p.hover))
+                            .child(icon("moon").size(px(18.)).text_color(p.text2));
+                    }
+                    SleepBadge::Countdown(secs) => {
+                        btn = btn
+                            .px(px(10.))
+                            .bg(p.accent.opacity(0.14))
+                            .hover(move |s| s.bg(p.accent.opacity(0.22)))
+                            .child(icon("moon").size(px(16.)).text_color(p.accent))
+                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(clock(secs as f64)));
+                    }
+                    SleepBadge::EndOfVideo => {
+                        btn = btn
+                            .px(px(10.))
+                            .bg(p.accent.opacity(0.14))
+                            .hover(move |s| s.bg(p.accent.opacity(0.22)))
+                            .child(icon("moon").size(px(16.)).text_color(p.accent))
+                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.accent).child(translate("End").to_string()));
+                    }
+                }
+                btn
+            })
             // opens "Now playing", or goes back from it
             .child(button("music-expand", if on_watch { "chevron-down" } else { "chevron-up" }, px(20.), p.text, cx).on_click(move |_, window, cx| {
                 if on_watch {

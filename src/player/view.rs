@@ -1,6 +1,6 @@
 //! Video surface + YouTube-style controls.
 use super::aspect;
-use super::controller::{KeyboardFeedback, Player, CAPTION_MARGIN};
+use super::controller::{KeyboardFeedback, Player, SLEEP_TIMER_MINUTES, SleepTimer, CAPTION_MARGIN};
 use crate::i18n::{t as translate, tf};
 use crate::api::json::format_duration;
 use crate::api::services;
@@ -68,6 +68,7 @@ enum Menu {
     Main,
     Quality,
     Speed,
+    SleepTimer,
     Captions,
     Audio,
     Equalizer,
@@ -1886,6 +1887,7 @@ impl PlayerView {
                     })
                     .child(row("m-c".into(), Some("captions"), translate("Subtitles/CC").into(), Some(caption), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Captions); cx.notify() })))
                     .child(row("m-s".into(), Some("gauge"), translate("Playback speed").into(), Some(speed_label(speed)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Speed); cx.notify() })))
+                    .child(row("m-sleep".into(), Some("moon"), translate("Sleep timer").into(), Some(pl.sleep_status_label()), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::SleepTimer); cx.notify() })))
                     .child(row("m-q".into(), Some("sliders-horizontal"), translate("Quality").into(), Some(q), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Quality); cx.notify() })));
             }
             Menu::Quality => {
@@ -1933,6 +1935,36 @@ impl PlayerView {
                         .child(div().text_color(white()).text_sm().child(format!("{:.2}x", cur)))
                         .child(div().id("s-inc").px_3().py_1().rounded_md().bg(hsla(0., 0., 1., 0.15)).cursor_pointer().text_color(white()).child("+ 0.05").on_click(cx.listener(|t, _, _, cx| t.player.update(cx, |p, cx| { let s = p.speed; p.set_speed(s + 0.05); cx.notify() })))),
                 );
+            }
+            Menu::SleepTimer => {
+                let timer = pl.sleep_timer;
+                let status = pl.sleep_status_label();
+                panel = panel.child(header("Sleep timer", Menu::Main, cx));
+                if matches!(timer, SleepTimer::Until { .. }) {
+                    panel = panel.child(
+                        div()
+                            .px_4()
+                            .py_1()
+                            .text_xs()
+                            .text_color(hsla(0., 0., 1., 0.65))
+                            .child(tf!("Pausing playback in {0}", status)),
+                    );
+                }
+                panel = panel.child(row("sleep-off".into(), None, translate("Off").into(), None, timer == SleepTimer::Off).on_click(cx.listener(|t, _, _, cx| {
+                    t.menu = None;
+                    t.player.update(cx, |p, cx| p.set_sleep_timer(SleepTimer::Off, cx));
+                })));
+                for &mins in SLEEP_TIMER_MINUTES {
+                    let active = matches!(timer, SleepTimer::Until { minutes, .. } if minutes == mins);
+                    panel = panel.child(row(SharedString::from(format!("sleep-{mins}")), None, tf!("{0} min", mins), None, active).on_click(cx.listener(move |t, _, _, cx| {
+                        t.menu = None;
+                        t.player.update(cx, |p, cx| p.set_sleep_minutes(mins, cx));
+                    })));
+                }
+                panel = panel.child(row("sleep-end".into(), None, translate("End of video").into(), None, timer == SleepTimer::EndOfVideo).on_click(cx.listener(|t, _, _, cx| {
+                    t.menu = None;
+                    t.player.update(cx, |p, cx| p.set_sleep_timer(SleepTimer::EndOfVideo, cx));
+                })));
             }
             Menu::Captions => {
                 let cur = pl.caption;

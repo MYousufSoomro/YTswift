@@ -39,6 +39,50 @@ pub enum KeyboardFeedback {
     Seek(f64),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SleepTimer {
+    #[default]
+    Off,
+    Until { deadline: Instant, minutes: u64 },
+    EndOfVideo,
+}
+
+pub const SLEEP_TIMER_MINUTES: &[u64] = &[15, 30, 45, 60];
+
+pub(crate) fn sleep_remaining_secs_at(timer: SleepTimer, now: Instant) -> Option<u64> {
+    match timer {
+        SleepTimer::Until { deadline, .. } => {
+            let rem = deadline.saturating_duration_since(now);
+            Some(rem.as_secs() + u64::from(rem.subsec_nanos() > 0))
+        }
+        SleepTimer::Off | SleepTimer::EndOfVideo => None,
+    }
+}
+
+pub(crate) fn sleep_timer_expired_at(timer: SleepTimer, now: Instant) -> bool {
+    matches!(timer, SleepTimer::Until { deadline, .. } if now >= deadline)
+}
+
+pub(crate) fn consume_end_of_video_flag(timer: &mut SleepTimer) -> bool {
+    if *timer == SleepTimer::EndOfVideo {
+        *timer = SleepTimer::Off;
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn format_sleep_status(timer: SleepTimer, now: Instant) -> String {
+    match timer {
+        SleepTimer::Off => translate("Off").to_string(),
+        SleepTimer::EndOfVideo => translate("End of video").to_string(),
+        SleepTimer::Until { .. } => {
+            let secs = sleep_remaining_secs_at(timer, now).unwrap_or(0);
+            crate::api::json::format_duration(secs)
+        }
+    }
+}
+
 const SEEK_DISK_CACHE_LIMIT: u64 = 128 * 1024 * 1024;
 const BACK_CACHE_SIZE: &str = "12MiB";
 
@@ -124,6 +168,8 @@ pub struct Player {
     pub audio_track: Option<String>,
     /// "Stats for nerds" overlay
     pub show_stats: bool,
+    pub sleep_timer: SleepTimer,
+    sleep_tick: Option<Task<()>>,
 }
 
 impl EventEmitter<PlayerEvent> for Player {}
@@ -268,6 +314,8 @@ impl Player {
             last_activity: std::time::Instant::now(),
             audio_track: None,
             show_stats: false,
+            sleep_timer: SleepTimer::Off,
+            sleep_tick: None,
         }
         .with_cx(cx)
     }
@@ -659,6 +707,9 @@ impl Player {
         }
         self.eof = true;
         self.time = position;
+        if self.consume_end_of_video_sleep_timer(cx) {
+            return;
+        }
         if self.loop_video {
             self.eof = false;
             self.save_progress(true);
@@ -854,6 +905,7 @@ impl Player {
     }
 
     fn on_time(&mut self, cx: &mut Context<Self>) {
+        let _ = self.check_sleep_timer_at(Instant::now(), cx);
         let t = self.time;
         if !self.loading && !self.paused && !self.buffering && !self.eof {
             if let Some(report) = &mut self.history_report {
@@ -1820,6 +1872,8 @@ impl Player {
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.playback_timing = None;
         self.keyboard_feedback = None;
+        self.sleep_timer = SleepTimer::Off;
+        self.sleep_tick = None;
         self.preloaded_until = 0.0;
         self.set_playback_ready(false, cx);
         self.save_progress(true);
@@ -1860,6 +1914,67 @@ impl Player {
 
     pub fn highlight(&self) -> Option<&Segment> {
         self.segments.iter().find(|s| s.action == "poi" || s.category == "poi_highlight")
+    }
+
+    pub fn set_sleep_timer(&mut self, timer: SleepTimer, cx: &mut Context<Self>) {
+        self.sleep_timer = timer;
+        match timer {
+            SleepTimer::Until { .. } => self.start_sleep_tick(cx),
+            SleepTimer::Off | SleepTimer::EndOfVideo => self.sleep_tick = None,
+        }
+        cx.notify();
+    }
+
+    pub fn set_sleep_minutes(&mut self, minutes: u64, cx: &mut Context<Self>) {
+        let deadline = Instant::now() + Duration::from_secs(minutes * 60);
+        self.set_sleep_timer(SleepTimer::Until { deadline, minutes }, cx);
+    }
+
+    pub fn sleep_status_label(&self) -> String {
+        format_sleep_status(self.sleep_timer, Instant::now())
+    }
+
+    fn start_sleep_tick(&mut self, cx: &mut Context<Self>) {
+        self.sleep_tick = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let keep_going = this.update(cx, |player, cx| {
+                if !matches!(player.sleep_timer, SleepTimer::Until { .. }) {
+                    player.sleep_tick = None;
+                    return false;
+                }
+                if player.check_sleep_timer_at(Instant::now(), cx) {
+                    return false;
+                }
+                cx.notify();
+                true
+            });
+            if !matches!(keep_going, Ok(true)) {
+                break;
+            }
+        }));
+    }
+
+    fn check_sleep_timer_at(&mut self, now: Instant, cx: &mut Context<Self>) -> bool {
+        if !sleep_timer_expired_at(self.sleep_timer, now) {
+            return false;
+        }
+        self.sleep_timer = SleepTimer::Off;
+        self.sleep_tick = None;
+        self.set_paused(true, cx);
+        toast(cx, translate("Sleep timer ended — playback paused"));
+        cx.notify();
+        true
+    }
+
+    fn consume_end_of_video_sleep_timer(&mut self, cx: &mut Context<Self>) -> bool {
+        if !consume_end_of_video_flag(&mut self.sleep_timer) {
+            return false;
+        }
+        self.finish_playback_history();
+        self.set_paused(true, cx);
+        toast(cx, translate("Sleep timer ended — playback paused"));
+        cx.notify();
+        true
     }
 }
 
@@ -2475,5 +2590,53 @@ mod queue_extend_tests {
         assert_eq!((q[0].id.as_str(), q[1].id.as_str(), q[2].id.as_str()), ("v0", "v1", "v2"));
         let unique: std::collections::HashSet<&str> = q.iter().map(|v| v.id.as_str()).collect();
         assert_eq!(unique.len(), 250);
+    }
+}
+
+#[cfg(test)]
+mod sleep_timer_tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn remaining_secs_rounds_up_and_clamps_to_zero() {
+        let now = Instant::now();
+        let timer = SleepTimer::Until { deadline: now + Duration::from_millis(90_200), minutes: 15 };
+        assert_eq!(sleep_remaining_secs_at(timer, now), Some(91));
+        assert_eq!(sleep_remaining_secs_at(timer, now + Duration::from_millis(90_200)), Some(0));
+        assert_eq!(sleep_remaining_secs_at(timer, now + Duration::from_secs(120)), Some(0));
+        assert_eq!(sleep_remaining_secs_at(SleepTimer::Off, now), None);
+        assert_eq!(sleep_remaining_secs_at(SleepTimer::EndOfVideo, now), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn expired_at_checks_deadline_accurately() {
+        let now = Instant::now();
+        let timer = SleepTimer::Until { deadline: now + Duration::from_secs(30), minutes: 15 };
+        assert!(!sleep_timer_expired_at(timer, now));
+        assert!(!sleep_timer_expired_at(timer, now + Duration::from_secs(29)));
+        assert!(sleep_timer_expired_at(timer, now + Duration::from_secs(30)));
+        assert!(!sleep_timer_expired_at(SleepTimer::EndOfVideo, now + Duration::from_secs(3600)));
+        assert!(!sleep_timer_expired_at(SleepTimer::Off, now + Duration::from_secs(3600)));
+    }
+
+    #[::core::prelude::v1::test]
+    fn end_of_video_consumes_only_once() {
+        let mut timer = SleepTimer::EndOfVideo;
+        assert!(consume_end_of_video_flag(&mut timer));
+        assert_eq!(timer, SleepTimer::Off);
+        assert!(!consume_end_of_video_flag(&mut timer));
+
+        let mut timed = SleepTimer::Until { deadline: Instant::now() + Duration::from_secs(60), minutes: 15 };
+        assert!(!consume_end_of_video_flag(&mut timed));
+        assert!(matches!(timed, SleepTimer::Until { .. }));
+    }
+
+    #[::core::prelude::v1::test]
+    fn status_label_formats_off_countdown_and_end_of_video() {
+        let now = Instant::now();
+        assert_eq!(format_sleep_status(SleepTimer::Off, now), "Off");
+        assert_eq!(format_sleep_status(SleepTimer::EndOfVideo, now), "End of video");
+        let timer = SleepTimer::Until { deadline: now + Duration::from_secs(15 * 60), minutes: 15 };
+        assert_eq!(format_sleep_status(timer, now), "15:00");
     }
 }

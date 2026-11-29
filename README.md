@@ -39,7 +39,7 @@ YTswift delivers a lightweight, distraction-free YouTube experience directly on 
 - `libmpv` playback with hardware decoding, codec preference (AV1, VP9, H.264), up to 4K, enhanced bitrate, frame-by-frame stepping (`,` / `.`), and speed controls (per-channel memory + hold Space/mouse for 2×)
 - Picture-in-Picture (in-app miniplayer or always-on-top floating window), Theater mode, Fullscreen, and ultrawide auto-crop (`Z` to cycle)
 - Multi-tab browsing (`Ctrl+click` or middle-click) with optional independent multi-tab playback (up to 3 simultaneous players)
-- Music mode with bottom playback bar and Now Playing queue
+- Music mode with bottom playback bar, Now Playing queue, and built-in **sleep timer** (timed countdown or end-of-video pause in both Video and Music mode)
 - Live streams with live chat, chapters panel, **interactive searchable transcript panel** (live playback sync, language switcher, click-to-seek), Most Replayed heatmap + Jump Ahead, ambient glow, and restored archived annotations
 - Styled captions with live preview, storyboard seek-bar previews, and "Stats for nerds" (`Shift+I`)
 - Background play, Windows media controls / Linux MPRIS integration, minimize-to-tray on Windows, LAN Cast from phone, and "Open in external player" (VLC / mpv)
