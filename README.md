@@ -36,17 +36,17 @@ YTswift delivers a lightweight, distraction-free YouTube experience directly on 
 - Channel and keyword blocklists across every feed
 
 **Rich Native Playback**
-- `libmpv` playback with hardware decoding, codec preference (AV1, VP9, H.264), up to 4K, enhanced bitrate, frame-by-frame stepping (`,` / `.`), and speed controls (per-channel memory + hold Space/mouse for 2×)
+- `libmpv` playback with hardware decoding, viewport-aware render scaling, opening HLS segment prefetch, codec preference (AV1, VP9, H.264), up to 4K, enhanced bitrate, frame-by-frame stepping (`,` / `.`), and speed controls (per-channel memory + hold Space/mouse for 2×)
 - Picture-in-Picture (in-app miniplayer or always-on-top floating window), Theater mode, Fullscreen, and ultrawide auto-crop (`Z` to cycle)
 - Multi-tab browsing (`Ctrl+click` or middle-click) with optional independent multi-tab playback (up to 3 simultaneous players)
 - Music mode with bottom playback bar, Now Playing queue, and built-in **sleep timer** (timed countdown or end-of-video pause in both Video and Music mode)
 - Live streams with live chat, chapters panel, **interactive searchable transcript panel** (live playback sync, language switcher, click-to-seek), Most Replayed heatmap + Jump Ahead, ambient glow, and restored archived annotations
-- Styled captions with live preview, storyboard seek-bar previews, and "Stats for nerds" (`Shift+I`)
+- Styled captions with live preview, storyboard seek-bar previews, "Stats for nerds" (`Shift+I`), and a player right-click menu with playback troubleshooting, debug info, and embed code copy
 - Background play, Windows media controls / Linux MPRIS integration, minimize-to-tray on Windows, LAN Cast from phone, and "Open in external player" (VLC / mpv)
 
 **Privacy & Ownership**
 - Works completely without an account: local SQLite storage for subscriptions, watch history, watch later, favorites, and custom playlists, plus an account-free "For you" recommendation engine
-- Optional Google sign-in via YouTube TV device activation (`youtube.com/activate`) for your own Home feed, subscriptions, playlists, and watch history sync
+- Optional Google sign-in via YouTube TV device activation (`youtube.com/activate`) for your own Home feed, subscriptions (isolated cleanly per account when switching accounts), playlists, and watch history sync
 - Import from YouTube Takeout, NewPipe, FreeTube, or OPML; export to NewPipe JSON, YouTube CSV, OPML, or full backup JSON
 
 **Downloads & Browser Integration**

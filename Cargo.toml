@@ -1,6 +1,6 @@
 [package]
 name = "ytswift"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 description = "YTswift: a fast native ad-free YouTube desktop client in Rust + GPUI with SponsorBlock, DeArrow, RYD & local subscriptions"
 license = "MIT"
